@@ -14,6 +14,7 @@ import platform
 import plistlib
 import struct
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -208,22 +209,32 @@ def decrypt_aea(path):
         if data.get('aea_sha256') == json.loads(path.with_suffix(path.suffix + '.json').read_text()).get('sha256') \
                 and data.get('size') == out.stat().st_size:
             return out
-    if platform.system() != 'Darwin':
-        raise Error(f'{path.name} is AEA encrypted; decrypting it needs macOS /usr/bin/aea')
-    tool('aea', 'macOS /usr/bin/aea decrypts AEA disk images')
-    ipsw = tool('ipsw', 'the ipsw tool fetches the AEA key (brew install blacktop/tap/ipsw)')
-    log(f'ipsw: fetching the AEA key of {path.name}')
-    result = subprocess.run([ipsw, 'fw', 'aea', '--key', str(path)], capture_output=True, text=True)
-    keys = [line.strip() for line in result.stdout.splitlines() if line.strip().startswith('base64:')]
-    if result.returncode or len(keys) != 1:
-        raise Error(f'could not fetch the AEA key of {path.name}: {result.stderr.strip()[-300:]}')
+    ipsw = tool('ipsw', 'the ipsw tool decrypts AEA (macOS: fetches the key for /usr/bin/aea; Linux/Windows: pure Go)')
     partial = out.with_suffix(out.suffix + '.partial')
-    log(f'ipsw: decrypting {path.name}')
-    result = subprocess.run(['/usr/bin/aea', 'decrypt', '-i', str(path), '-o', str(partial), '-key-value', keys[0]],
-                            capture_output=True, text=True)
-    if result.returncode:
-        partial.unlink(missing_ok=True)
-        raise Error(f'aea decrypt of {path.name} failed: {result.stderr.strip()[-300:]}')
+    if platform.system() != 'Darwin':
+        # No /usr/bin/aea on this host: ipsw decrypts AEA in pure Go (cross-platform). It names the
+        # plaintext after the archive minus its .aea suffix inside the output directory, and resolves
+        # the symmetric key itself (embedded FCS key DB, else the online HPKE key service).
+        log(f'ipsw: decrypting {path.name} (pure Go)')
+        with tempfile.TemporaryDirectory(dir=str(path.parent)) as td:
+            result = subprocess.run([ipsw, 'fw', 'aea', '-o', td, str(path)], capture_output=True, text=True)
+            produced = Path(td) / out.name
+            if result.returncode or not produced.is_file():
+                raise Error(f'ipsw aea decrypt of {path.name} failed: {result.stderr.strip()[-300:]}')
+            produced.replace(partial)
+    else:
+        tool('aea', 'macOS /usr/bin/aea decrypts AEA disk images')
+        log(f'ipsw: fetching the AEA key of {path.name}')
+        result = subprocess.run([ipsw, 'fw', 'aea', '--key', str(path)], capture_output=True, text=True)
+        keys = [line.strip() for line in result.stdout.splitlines() if line.strip().startswith('base64:')]
+        if result.returncode or len(keys) != 1:
+            raise Error(f'could not fetch the AEA key of {path.name}: {result.stderr.strip()[-300:]}')
+        log(f'ipsw: decrypting {path.name}')
+        result = subprocess.run(['/usr/bin/aea', 'decrypt', '-i', str(path), '-o', str(partial), '-key-value', keys[0]],
+                                capture_output=True, text=True)
+        if result.returncode:
+            partial.unlink(missing_ok=True)
+            raise Error(f'aea decrypt of {path.name} failed: {result.stderr.strip()[-300:]}')
     partial.rename(out)
     source = json.loads(path.with_suffix(path.suffix + '.json').read_text())
     record.write_text(json.dumps({'member': source.get('member'), 'aea_sha256': source.get('sha256'),
