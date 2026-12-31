@@ -7,7 +7,7 @@ import struct
 import uuid
 import zlib
 
-from .util import Error, run, tool
+from .util import Error, log, run, tool
 
 
 def node(name, properties=(), children=()):
