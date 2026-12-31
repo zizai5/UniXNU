@@ -478,4 +478,12 @@ def compile_hardware(ctx):
     for directory in spec.get('include_dirs', []):
         command += ['-i', resolve_path(ctx, directory)]
     run([*command, source], log_file=ctx.logs / 'device-tree.log')
+    # [bootimg] dtb and the firmware preflight read the tree relative to the build tree, not here.
+    dtb_spec = ctx.board.get('bootimg', {}).get('dtb')
+    if dtb_spec:
+        import shutil
+        target = ctx.tree / dtb_spec
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(output, target)
+        log(f'compiled device tree -> {target}')
     return output

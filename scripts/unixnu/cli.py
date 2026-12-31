@@ -314,16 +314,6 @@ def cmd_release(ctx):
     log('step build')
     args.steps = list(STEPS)
     cmd_build(ctx)
-    # compile_hardware writes the device tree under the work directory, while [bootimg] dtb and the
-    # firmware preflight read it relative to the build tree; place it where they expect it.
-    dtb_spec = ctx.board.get('bootimg', {}).get('dtb')
-    if dtb_spec:
-        compiled = ctx.work / 'device-tree/hardware.dtb'
-        if compiled.is_file():
-            target = ctx.tree / dtb_spec
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(compiled, target)
-            log(f'compiled device tree -> {target}')
     log('step pack')
     args.fd = args.ramdisk = args.output = None
     # The boot image's device tree is built by a firmware preflight script; [bootimg] dtb names it relative to the build tree.
